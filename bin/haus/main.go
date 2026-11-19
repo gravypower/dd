@@ -138,6 +138,10 @@ func main() {
 				logger.WithField("deviceID", deviceID).Info("Device successfully set to offline")
 			}
 		}
+		// A clean disconnect doesn't fire the last will, so say goodbye explicitly.
+		if err := mqttHandler.PublishBridgeAvailability(*flagMqttPrefix, "offline"); err != nil {
+			logger.WithError(err).Warn("Failed to publish bridge offline status")
+		}
 		mqttClient.Disconnect(250)
 		os.Exit(0)
 	}()
@@ -251,8 +255,14 @@ func connectToMQTT(broker, user, password string, port int) mqtt.Client {
 	// Enable persistent session and automatic resubscription
 	opts.SetCleanSession(false)
 	opts.SetResumeSubs(true)
+	// Last will: if we die without a clean disconnect, the broker marks the bridge
+	// (and so every door) unavailable in Home Assistant.
+	bridgeTopic := ddapi.BridgeAvailabilityTopic(*flagMqttPrefix)
+	opts.SetWill(bridgeTopic, "offline", 1, true)
 	opts.SetOnConnectHandler(func(c mqtt.Client) {
 		logger.Info("Connected to MQTT broker")
+		// Not waited on: blocking inside this callback can stall the client.
+		c.Publish(bridgeTopic, 1, true, "online")
 		// Subscribe (or resubscribe) on every (re)connect
 		subscribeToMQTTCommandTopics(ddapi.NewMQTTHandler(c, logger), *flagMqttPrefix)
 	})

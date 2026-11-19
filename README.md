@@ -120,7 +120,10 @@ Payload: {
   "name": "Device Name",
   "command_topic": "dd-door/{deviceID}/command",
   "state_topic": "dd-door/{deviceID}/state",
-  "availability_topic": "dd-door/{deviceID}/availability",
+  "availability": [
+    {"topic": "dd-door/{deviceID}/availability"},
+    {"topic": "dd-door/bridge/availability"}
+  ],
   "device_class": "garage",
   ...
 }
@@ -139,6 +142,9 @@ Payload: {
 
 - **Set Position Topic**: `dd-door/{deviceID}/set_position` ⭐ NEW
   - Payloads: `0` to `100` (integer, desired door position)
+
+- **Bridge Availability Topic**: `dd-door/bridge/availability`
+  - Payloads: `online`, `offline` (retained; set to `offline` by the broker via MQTT last will if the bridge dies)
 
 - **Availability Topic**: `dd-door/{deviceID}/availability`
   - Payloads: `online`, `offline`

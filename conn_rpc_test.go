@@ -7,8 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync"
 	"testing"
 )
+
+// testKey is the phone secret key shared by the test Conn and the fake hub.
+var testKey = md5hash("secret")
 
 // encryptedMessage builds a Message as the hub would send it.
 func encryptedMessage(t *testing.T, key []byte, processID string, payload string) *Message {
@@ -54,7 +58,7 @@ func testConn(t *testing.T, handler func(req genericRequest) []*Message) *Conn {
 	return &Conn{
 		Host:           "127.0.0.1",
 		RequestMode:    true,
-		phoneSecret:    md5hash("secret"),
+		phoneSecret:    testKey,
 		phoneSecretRaw: []byte("secret"),
 		sessionSecret:  []byte("session"),
 		processID:      "test",
@@ -63,9 +67,8 @@ func testConn(t *testing.T, handler func(req genericRequest) []*Message) *Conn {
 }
 
 func TestMessages_NotDuplicated(t *testing.T) {
-	var dc *Conn
-	dc = testConn(t, func(req genericRequest) []*Message {
-		return []*Message{encryptedMessage(t, dc.phoneSecret, "", `{"devices":[]}`)}
+	dc := testConn(t, func(req genericRequest) []*Message {
+		return []*Message{encryptedMessage(t, testKey, "", `{"devices":[]}`)}
 	})
 
 	messages, err := dc.Messages()
@@ -81,10 +84,9 @@ func TestMessages_NotDuplicated(t *testing.T) {
 }
 
 func TestMessages_BadMessageSkipped(t *testing.T) {
-	var dc *Conn
-	dc = testConn(t, func(req genericRequest) []*Message {
+	dc := testConn(t, func(req genericRequest) []*Message {
 		bad := &Message{dataPayload: dataPayload{IsEncrypted: true, Time: 1, Data: "AAAA"}} // 3 bytes: not a block
-		return []*Message{bad, encryptedMessage(t, dc.phoneSecret, "", `{}`)}
+		return []*Message{bad, encryptedMessage(t, testKey, "", `{}`)}
 	})
 
 	messages, err := dc.Messages()
@@ -97,9 +99,8 @@ func TestMessages_BadMessageSkipped(t *testing.T) {
 }
 
 func TestRPC_InlineResponse(t *testing.T) {
-	var dc *Conn
-	dc = testConn(t, func(req genericRequest) []*Message {
-		return []*Message{encryptedMessage(t, dc.phoneSecret, req.ProcessID, `{"code":0,"value":"ok"}`)}
+	dc := testConn(t, func(req genericRequest) []*Message {
+		return []*Message{encryptedMessage(t, testKey, req.ProcessID, `{"code":0,"value":"ok"}`)}
 	})
 
 	var out struct {
@@ -117,16 +118,18 @@ func TestRPC_InlineResponse(t *testing.T) {
 }
 
 func TestRPC_DeferredResponse(t *testing.T) {
-	var dc *Conn
+	var mu sync.Mutex
 	var firstPID string
-	dc = testConn(t, func(req genericRequest) []*Message {
+	dc := testConn(t, func(req genericRequest) []*Message {
+		mu.Lock()
+		defer mu.Unlock()
 		if firstPID == "" {
 			// The RPC itself: no reply yet.
 			firstPID = req.ProcessID
 			return nil
 		}
 		// A later poll carries the reply for the original RPC.
-		return []*Message{encryptedMessage(t, dc.phoneSecret, firstPID, `{"code":0,"value":"later"}`)}
+		return []*Message{encryptedMessage(t, testKey, firstPID, `{"code":0,"value":"later"}`)}
 	})
 
 	var out struct {
@@ -144,9 +147,8 @@ func TestRPC_DeferredResponse(t *testing.T) {
 }
 
 func TestRPC_ErrorCode(t *testing.T) {
-	var dc *Conn
-	dc = testConn(t, func(req genericRequest) []*Message {
-		return []*Message{encryptedMessage(t, dc.phoneSecret, req.ProcessID, `{"code":7,"description":"nope"}`)}
+	dc := testConn(t, func(req genericRequest) []*Message {
+		return []*Message{encryptedMessage(t, testKey, req.ProcessID, `{"code":7,"description":"nope"}`)}
 	})
 
 	if err := dc.RPC(RPC{Path: "/app/res/action"}); err == nil {

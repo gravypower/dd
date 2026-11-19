@@ -103,6 +103,12 @@ func TestFSMTransitions(t *testing.T) {
 	}
 }
 
+func TestBridgeAvailabilityTopic(t *testing.T) {
+	if got, want := BridgeAvailabilityTopic("dd-door"), "dd-door/bridge/availability"; got != want {
+		t.Errorf("BridgeAvailabilityTopic() = %q, want %q", got, want)
+	}
+}
+
 func TestFSMStopTransitions(t *testing.T) {
 	handler := NewMQTTHandler(&mockMQTTClient{}, logger)
 	df := NewDeviceFSM("test-device-stop", "dd-door", &dd.Conn{Host: "localhost"}, handler)

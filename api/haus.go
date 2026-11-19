@@ -20,6 +20,7 @@ const (
 	PositionTopicTemplate                          = "%s/%s/position"
 	SetPositionTopicTemplate                       = "%s/%s/set_position"
 	AvailabilityTopicTemplate                      = "%s/%s/availability"
+	BridgeAvailabilityTopicTemplate                = "%s/bridge/availability"
 	HomeAssistantConfigTopicTemplate               = "homeassistant/cover/%s/config"
 	publishTimeout                   time.Duration = 10 * time.Second
 )
@@ -179,6 +180,17 @@ func (h *MQTTHandler) PublishAvailability(prefix, deviceID, availability string)
 	return h.publishToMQTT(topic, 0, true, availability)
 }
 
+// BridgeAvailabilityTopic is the topic carrying the bridge's own availability. It is
+// set to "offline" by the broker (MQTT last will) if the bridge dies unexpectedly.
+func BridgeAvailabilityTopic(prefix string) string {
+	return fmt.Sprintf(BridgeAvailabilityTopicTemplate, prefix)
+}
+
+// PublishBridgeAvailability publishes the bridge's own availability (retained).
+func (h *MQTTHandler) PublishBridgeAvailability(prefix, availability string) error {
+	return h.publishToMQTT(BridgeAvailabilityTopic(prefix), 1, true, availability)
+}
+
 // PublishPosition publishes a device's current position (0-100) to the appropriate topic
 func (h *MQTTHandler) PublishPosition(prefix, deviceID string, position int) error {
 	topic := fmt.Sprintf(PositionTopicTemplate, prefix, deviceID)
@@ -209,8 +221,13 @@ func ConfigureDevice(handler *MQTTHandler, conn *dd.Conn, mqttPrefix string, dev
 		"state_topic":           fmt.Sprintf(StateTopicTemplate, mqttPrefix, device.ID),
 		"position_topic":        fmt.Sprintf(PositionTopicTemplate, mqttPrefix, device.ID),
 		"set_position_topic":    fmt.Sprintf(SetPositionTopicTemplate, mqttPrefix, device.ID),
-		"availability_topic":    fmt.Sprintf(AvailabilityTopicTemplate, mqttPrefix, device.ID),
-		"availability_mode":     "latest",
+		// Available only while both the door and the bridge itself are online. The
+		// default payloads ("online"/"offline") are used for both topics.
+		"availability": []map[string]string{
+			{"topic": fmt.Sprintf(AvailabilityTopicTemplate, mqttPrefix, device.ID)},
+			{"topic": BridgeAvailabilityTopic(mqttPrefix)},
+		},
+		"availability_mode":     "all",
 		"payload_open":          "go_open",
 		"payload_close":         "go_close",
 		"payload_stop":          "stop",
@@ -219,8 +236,6 @@ func ConfigureDevice(handler *MQTTHandler, conn *dd.Conn, mqttPrefix string, dev
 		"state_opening":         "opening",
 		"state_closing":         "closing",
 		"state_stopped":         "stopped",
-		"payload_available":     "online",
-		"payload_not_available": "offline",
 		"position_open":         100,
 		"position_closed":       0,
 		"optimistic":            false,

@@ -4,7 +4,11 @@ All notable changes to this add-on will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [Unreleased]
+## [0.3.6] - 2026-11-19
+
+### Added
+- Bridge availability topic (`<prefix>/bridge/availability`) with an MQTT last will, so
+  doors show as unavailable in Home Assistant if the add-on crashes or loses power
 
 ### Fixed
 - Every status message from the door was delivered (and published) twice
@@ -20,6 +24,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   published to Home Assistant
 - armhf builds targeted ARMv7 and could not run on ARMv6 devices (Pi Zero/1)
 - The session secret and registration password are no longer written to logs
+
+## [0.3.5] - 2026-05-31
+
+### Added
+- `poll_interval` option to periodically poll the actual door status (default 60s)
+- Prometheus metrics endpoint in the bridge
+- Credentials file is now encrypted at rest; plaintext files are migrated automatically
+- Configuration option names and descriptions in the add-on UI
+
+### Fixed
+- Credentials files starting with a UTF-8 byte order mark failed to load
+
+## [0.3.4] - 2025-12-02
+
+### Fixed
+- Watchdog configuration actually removed from the add-on config
 
 ## [0.3.3] - 2025-12-02
 
