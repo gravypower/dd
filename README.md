@@ -132,7 +132,7 @@ Payload: {
   - Payloads: `go_open`, `go_close`, `STOP`
 
 - **State Topic**: `dd-door/{deviceID}/state`
-  - Payloads: `opening`, `closing`, `open`, `closed`, `stopping`
+  - Payloads: `opening`, `closing`, `open`, `closed`, `stopped`
 
 - **Position Topic**: `dd-door/{deviceID}/position` ⭐ NEW
   - Payloads: `0` to `100` (integer, current door position)
@@ -162,7 +162,8 @@ Transitions:
   - go_opened: * → open
   - go_close: online/open/stopped → closing
   - go_closed: * → closed
-  - go_stop: online/opening/closing → stopping
+  - go_stop: online/opening/closing → stopping (internal; not published)
+  - go_stopped: stopping → stopped (once the door reports a part-way position)
   - go_offline: * → offline
 ```
 

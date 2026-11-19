@@ -88,6 +88,7 @@ type DeviceFSM struct {
 	Conn        *dd.Conn
 	mqttHandler *MQTTHandler
 	State       string
+	stateSince  time.Time // when State was entered
 	mu          sync.Mutex
 }
 
@@ -106,6 +107,16 @@ func (d *DeviceFSM) Current() string {
 		return ""
 	}
 	return d.FSM.Current()
+}
+
+// StateAge returns how long the device has been in its current state.
+func (d *DeviceFSM) StateAge() time.Duration {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.stateSince.IsZero() {
+		return 0
+	}
+	return time.Since(d.stateSince)
 }
 
 // NewMQTTHandler creates a new MQTTHandler instance
@@ -202,11 +213,12 @@ func ConfigureDevice(handler *MQTTHandler, conn *dd.Conn, mqttPrefix string, dev
 		"availability_mode":     "latest",
 		"payload_open":          "go_open",
 		"payload_close":         "go_close",
+		"payload_stop":          "stop",
 		"state_open":            "open",
 		"state_closed":          "closed",
 		"state_opening":         "opening",
 		"state_closing":         "closing",
-		"state_stopping":        "stopping",
+		"state_stopped":         "stopped",
 		"payload_available":     "online",
 		"payload_not_available": "offline",
 		"position_open":         100,
@@ -214,9 +226,7 @@ func ConfigureDevice(handler *MQTTHandler, conn *dd.Conn, mqttPrefix string, dev
 		"optimistic":            false,
 		"retain":                false,
 		"device_class":          "garage",
-		"expire_after":          60,
 		"unique_id":             fmt.Sprintf("cover_%s", device.ID),
-		"scan_interval":         10,
 		"device": map[string]interface{}{
 			"identifiers":  []string{fmt.Sprintf("garage_door_%s", device.ID)},
 			"name":         basicInfo.Name,
@@ -325,17 +335,23 @@ func NewDeviceFSM(deviceID string, mqttPrefix string, conn *dd.Conn, mqttHandler
 			"enter_stopping": func(ctx context.Context, e *fsm.Event) {
 				UpdateDeviceStateMetric(deviceID, "stopping")
 				logger.WithField("deviceID", deviceID).Info("Device is Stopping")
-				err := mqttHandler.PublishStatus(mqttPrefix, deviceID, "stopping")
-				if err != nil {
-					logger.WithError(err).WithField("deviceID", deviceID).Error("Error setting Device to stopping")
-					return
-				}
+				// "stopping" is internal only: Home Assistant covers have no such state,
+				// so nothing is published until the door reports where it stopped.
 				RecordCommand(deviceID, fmt.Sprintf("%d", AvailableCommands.Stop))
-				err = SafeCommand(conn, deviceID, AvailableCommands.Stop)
+				err := SafeCommand(conn, deviceID, AvailableCommands.Stop)
 				if err != nil {
 					logger.WithError(err).WithField("deviceID", deviceID).Error("Error sending stop command")
 					return
 				}
+			},
+			"enter_stopped": func(ctx context.Context, e *fsm.Event) {
+				UpdateDeviceStateMetric(deviceID, "stopped")
+				err := mqttHandler.PublishStatus(mqttPrefix, deviceID, "stopped")
+				if err != nil {
+					logger.WithError(err).WithField("deviceID", deviceID).Error("Error setting Device to stopped")
+					return
+				}
+				logger.WithField("deviceID", deviceID).Info("Device is Stopped")
 			},
 			"enter_open": func(ctx context.Context, e *fsm.Event) {
 				UpdateDeviceStateMetric(deviceID, "open")
@@ -369,6 +385,7 @@ func NewDeviceFSM(deviceID string, mqttPrefix string, conn *dd.Conn, mqttHandler
 				// keep an internal copy of the current state
 				df.mu.Lock()
 				df.State = e.Dst
+				df.stateSince = time.Now()
 				df.mu.Unlock()
 			},
 			"after_event": func(ctx context.Context, e *fsm.Event) {

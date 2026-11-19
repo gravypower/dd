@@ -26,6 +26,16 @@ const (
 	OPEN = 100
 )
 
+// transitionGrace is how long a door may sit in "opening"/"closing" while still
+// reporting the opposite end position before we accept that the move never happened.
+const transitionGrace = 90 * time.Second
+
+// Reconnect backoff bounds for a lost device session.
+const (
+	reconnectMinDelay = 5 * time.Second
+	reconnectMaxDelay = 60 * time.Second
+)
+
 // Logger setup
 var logger = logrus.New()
 
@@ -133,7 +143,7 @@ func main() {
 	}()
 
 	statusCh := make(chan ddapi.DoorStatus)
-	go handleStatusUpdates(ctx, &ddConn, statusCh)
+	go handleStatusUpdates(ctx, &ddConn, credentials.Credential, statusCh)
 
 	for status := range statusCh {
 		for _, device := range status.Devices {
@@ -175,7 +185,13 @@ func main() {
 					"Position": device.Device.Position,
 					"deviceID": device.ID,
 				}).Debug("Device at intermediate position")
-				continue // Don't trigger FSM for intermediate positions
+				// A stop we requested has taken effect: the door is resting part-way.
+				if deviceFSM.Current() == "stopping" {
+					if err := deviceFSM.Trigger(context.Background(), "go_stopped"); err != nil {
+						logger.WithError(err).WithField("deviceID", device.ID).Error("Failed to process 'go_stopped' event")
+					}
+				}
+				continue // Otherwise don't trigger FSM for intermediate positions
 			}
 
 			currentState := deviceFSM.Current()
@@ -190,8 +206,12 @@ func main() {
 				continue
 			}
 
-			if (currentState == "opening" && haState == "go_closed") ||
-				(currentState == "closing" && haState == "go_opened") {
+			// Just after a command the door still reports its old end position, so ignore
+			// that for a while. If it persists, the move never happened (e.g. the command
+			// failed), and the reported position wins so the state can't stay stuck.
+			if ((currentState == "opening" && haState == "go_closed") ||
+				(currentState == "closing" && haState == "go_opened")) &&
+				deviceFSM.StateAge() < transitionGrace {
 				logger.WithFields(logrus.Fields{
 					"currentState": currentState,
 					"haState":      haState,
@@ -422,13 +442,30 @@ func handleSetPosition(topic string, positionStr string) {
 	}).Info("Position command executed successfully")
 }
 
-func handleStatusUpdates(ctx context.Context, conn *dd.Conn, statusCh chan ddapi.DoorStatus) {
+// sendStatus delivers a status unless we're shutting down.
+func sendStatus(ctx context.Context, statusCh chan<- ddapi.DoorStatus, status *ddapi.DoorStatus) {
+	select {
+	case statusCh <- *status:
+	case <-ctx.Done():
+	}
+}
+
+// triggerAll fires an event on every known device.
+func triggerAll(event string) {
+	for deviceID, fsm := range ddapi.GetAllDeviceFSMs() {
+		if err := fsm.Trigger(context.Background(), event); err != nil {
+			logger.WithError(err).WithField("deviceID", deviceID).Debugf("Could not process '%s' event", event)
+		}
+	}
+}
+
+func handleStatusUpdates(ctx context.Context, conn *dd.Conn, cred dd.Credential, statusCh chan ddapi.DoorStatus) {
 	status, err := ddapi.SafeFetchStatus(conn)
 	if err != nil {
 		logger.WithError(err).Error("Failed to fetch initial status")
 		// Continue even if initial fetch fails - messages loop may recover
 	} else {
-		statusCh <- *status
+		sendStatus(ctx, statusCh, status)
 	}
 
 	// Periodically poll the actual door status to self-heal state desynchronization
@@ -446,16 +483,54 @@ func handleStatusUpdates(ctx context.Context, conn *dd.Conn, statusCh chan ddapi
 					if err != nil {
 						logger.WithError(err).Error("Failed to poll door status")
 					} else {
-						statusCh <- *status
+						sendStatus(ctx, statusCh, status)
 					}
 				}
 			}
 		}()
 	}
 
-	if err := helper.LoopMessages(ctx, conn, statusCh); err != nil {
-		logger.WithError(err).Error("Error reading messages - connection may be lost")
-		// Allow graceful shutdown instead of Fatal
-		close(statusCh)
+	// Read messages until shutdown. If the session is lost (device rebooted, network
+	// blip, session expired), reconnect with backoff instead of giving up.
+	for {
+		err := helper.LoopMessages(ctx, conn, statusCh)
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		logger.WithError(err).Error("Error reading messages - connection may be lost; reconnecting")
+
+		delay := reconnectMinDelay
+		markedOffline := false
+		for {
+			if err := conn.Connect(cred); err == nil {
+				break
+			} else {
+				logger.WithError(err).WithField("retryIn", delay).Warn("Reconnect to dd failed")
+			}
+			if !markedOffline {
+				// Tell Home Assistant the doors are unavailable while we can't reach them.
+				triggerAll("go_offline")
+				markedOffline = true
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delay):
+			}
+			if delay *= 2; delay > reconnectMaxDelay {
+				delay = reconnectMaxDelay
+			}
+		}
+		logger.Info("Reconnected to dd")
+		if markedOffline {
+			triggerAll("go_online")
+		}
+
+		// Resynchronise door state straight away.
+		if status, err := ddapi.SafeFetchStatus(conn); err != nil {
+			logger.WithError(err).Error("Failed to fetch status after reconnect")
+		} else {
+			sendStatus(ctx, statusCh, status)
+		}
 	}
 }

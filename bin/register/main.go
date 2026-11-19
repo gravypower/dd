@@ -23,8 +23,6 @@ func main() {
 		log.Fatalf("must specify -code and -password")
 	}
 
-
-
 	req := ddapi.RegisterRequest{
 		RemoteRegistrationCode: *flagShareCode,
 		UserPassword:           *flagPassword,
@@ -41,14 +39,14 @@ func main() {
 		Output: &out,
 	})
 	if err != nil {
-		log.Fatalf("can't remoteregister: %+v %v", req, err)
+		log.Fatalf("can't remoteregister: %v", err)
 	}
 
 	out.UserPassword = *flagPassword
 
 	err = helper.SaveCreds(*flagCredentialsPath, &out)
 	if err != nil {
-		log.Fatalf("can't encode and save response: %+v %v", out, err)
+		log.Fatalf("can't encode and save response: %v", err)
 	}
 
 	log.Printf("Ok! Saved encrypted credentials at: %v", *flagCredentialsPath)

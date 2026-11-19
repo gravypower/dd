@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"testing"
+	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/gravypower/dd"
@@ -99,5 +100,29 @@ func TestFSMTransitions(t *testing.T) {
 	}
 	if df.Current() != "opening" {
 		t.Fatalf("expected opening state, got: %s", df.Current())
+	}
+}
+
+func TestFSMStopTransitions(t *testing.T) {
+	handler := NewMQTTHandler(&mockMQTTClient{}, logger)
+	df := NewDeviceFSM("test-device-stop", "dd-door", &dd.Conn{Host: "localhost"}, handler)
+
+	for _, step := range []struct{ event, want string }{
+		{"go_online", "online"},
+		{"go_open", "opening"},
+		{"go_stop", "stopping"},
+		{"go_stopped", "stopped"},
+		{"go_close", "closing"},
+	} {
+		if err := df.Trigger(context.Background(), step.event); err != nil {
+			t.Fatalf("event %s failed: %v", step.event, err)
+		}
+		if df.Current() != step.want {
+			t.Fatalf("after %s: state = %s, want %s", step.event, df.Current(), step.want)
+		}
+	}
+
+	if df.StateAge() < 0 || df.StateAge() > time.Minute {
+		t.Errorf("StateAge() = %v, want a small positive duration", df.StateAge())
 	}
 }

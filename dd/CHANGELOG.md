@@ -4,6 +4,23 @@ All notable changes to this add-on will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased]
+
+### Fixed
+- Every status message from the door was delivered (and published) twice
+- An RPC reply could be dropped if another poll received it first, causing a 20s timeout
+- Malformed or truncated encrypted payloads could crash the bridge
+- Requests to an unresponsive door hung forever; they now time out after 30s
+- A lost door session ended the bridge; it now reconnects with backoff and marks the
+  doors unavailable in Home Assistant while disconnected
+- A single undecodable message stopped all further status updates
+- A door stuck in `opening`/`closing` (e.g. after a failed command) never recovered;
+  the reported position now wins after 90s
+- Stop now ends in the `stopped` state; the invalid `stopping` state is no longer
+  published to Home Assistant
+- armhf builds targeted ARMv7 and could not run on ARMv6 devices (Pi Zero/1)
+- The session secret and registration password are no longer written to logs
+
 ## [0.3.3] - 2025-12-02
 
 ### Fixed

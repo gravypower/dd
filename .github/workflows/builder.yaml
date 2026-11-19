@@ -88,8 +88,14 @@ jobs:
           amd64)
            echo "GOARCH=amd64" >> $GITHUB_ENV
            ;;
-          armhf|armv7)
+          armhf)
+           # Home Assistant's armhf is ARMv6 (Pi Zero/1); Go defaults to ARMv7 when cross-compiling.
            echo "GOARCH=arm" >> $GITHUB_ENV
+           echo "GOARM=6" >> $GITHUB_ENV
+           ;;
+          armv7)
+           echo "GOARCH=arm" >> $GITHUB_ENV
+           echo "GOARM=7" >> $GITHUB_ENV
            ;;
           i386)
            echo "GOARCH=386" >> $GITHUB_ENV
