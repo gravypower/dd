@@ -199,14 +199,13 @@ func main() {
 			}
 
 			currentState := deviceFSM.Current()
-			// Skip redundant transitions to the same final state (idempotent)
+			// Refresh HA even when the observed end position has not changed.
+			// Re-entering the FSM is unnecessary and could run command callbacks.
 			if (currentState == "closed" && haState == "go_closed") ||
 				(currentState == "open" && haState == "go_opened") {
-				logger.WithFields(logrus.Fields{
-					"currentState": currentState,
-					"haState":      haState,
-					"deviceID":     device.ID,
-				}).Debug("Ignoring redundant transition to the same state")
+				if err := mqttHandler.RepublishFinalState(*flagMqttPrefix, device.ID, currentState, device.Device.Position); err != nil {
+					logger.WithError(err).WithField("deviceID", device.ID).Error("Failed to refresh unchanged device state")
+				}
 				continue
 			}
 
@@ -544,3 +543,4 @@ func handleStatusUpdates(ctx context.Context, conn *dd.Conn, cred dd.Credential,
 		}
 	}
 }
+

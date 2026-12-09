@@ -171,7 +171,7 @@ func (h *MQTTHandler) publishToMQTT(topic string, qos byte, retained bool, paylo
 // PublishStatus publishes a device's status to the appropriate topic
 func (h *MQTTHandler) PublishStatus(prefix, deviceID, status string) error {
 	topic := fmt.Sprintf(StateTopicTemplate, prefix, deviceID)
-	return h.publishToMQTT(topic, 0, false, status)
+	return h.publishToMQTT(topic, 1, true, status)
 }
 
 // PublishAvailability publishes a device's availability to the appropriate topic
@@ -194,7 +194,20 @@ func (h *MQTTHandler) PublishBridgeAvailability(prefix, availability string) err
 // PublishPosition publishes a device's current position (0-100) to the appropriate topic
 func (h *MQTTHandler) PublishPosition(prefix, deviceID string, position int) error {
 	topic := fmt.Sprintf(PositionTopicTemplate, prefix, deviceID)
-	return h.publishToMQTT(topic, 0, false, fmt.Sprintf("%d", position))
+	return h.publishToMQTT(topic, 1, true, fmt.Sprintf("%d", position))
+}
+
+// RepublishFinalState refreshes an unchanged end position after a fresh device
+// reading. It must not run FSM command callbacks: refreshing HA is observational.
+func (h *MQTTHandler) RepublishFinalState(prefix, deviceID, state string, position int) error {
+	if !((state == "closed" && position == PositionClosed) ||
+		(state == "open" && position == PositionOpen)) {
+		return fmt.Errorf("cannot refresh state %q from position %d", state, position)
+	}
+	if err := h.PublishStatus(prefix, deviceID, state); err != nil {
+		return err
+	}
+	return h.PublishAvailability(prefix, deviceID, "online")
 }
 
 // RemoveEntity removes the Home Assistant entity for the device
@@ -426,3 +439,4 @@ func NewDeviceFSM(deviceID string, mqttPrefix string, conn *dd.Conn, mqttHandler
 	df.FSM = f
 	return df
 }
+
